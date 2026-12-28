@@ -5669,8 +5669,8 @@ function mat(color,rough,metal){
 }
 function box(w,h,d,color,x,y,z,parent,rough,metal){
   // so as quinas/bordas arredondadas: a forma continua a mesma (caixa continua caixa)
-  var r=Math.max(.02,Math.min(.16,Math.min(w,h,d)*.13));
-  var m=new THREE.Mesh(roundedBoxGeo(w,h,d,r,2),mat(color,rough,metal));
+  var r=Math.max(.02,Math.min(carroLiso?.5:.16,Math.min(w,h,d)*(carroLiso?.34:.13)));
+  var m=new THREE.Mesh(roundedBoxGeo(w,h,d,r,carroLiso?3:2),mat(color,rough,metal));
   m.position.set(x||0,y||0,z||0); m.castShadow=w*h*d>2.2; m.receiveShadow=true;
   if(parent)parent.add(m); return m;
 }
@@ -7613,18 +7613,20 @@ function profileGeo(pts,arches,width){
     }
   });
   shape.lineTo(pts[0][0],bottomY);
-  var depth=Math.max(.2,width-.12);
+  var depth=Math.max(.2,width-.44);
   var geo=new THREE.ExtrudeGeometry(shape,{
     depth:depth,steps:1,bevelEnabled:true,
-    bevelThickness:.07,bevelSize:.06,bevelSegments:3,curveSegments:16
+    bevelThickness:.22,bevelSize:.18,bevelOffset:-.15,bevelSegments:4,curveSegments:16
   });
   geo.translate(0,0,-depth/2);
   profileCache[key]=geo; return geo;
 }
 /* carroceria modelada: afina o teto e arredonda frente e traseira */
-var carGeoCache={};
+var carroLiso=false;
 function buildCar(v){
+  carroLiso=true;
   var car=buildCarBase(v);
+  carroLiso=false;
   try{modelarCarro(car,v);juntarPecas(car);}catch(e){console.warn(e);}
   return car;
 }
@@ -7654,7 +7656,7 @@ function modelarCarro(car,v){
       }
       T.forEach(function(q){
         var z=Math.min(1,Math.abs(q[2]-meio)/L),h=Math.max(0,Math.min(1,(q[1]/H-.35)/.65));
-        P.set(q[0]*(1-.24*Math.pow(z,4))*(1-.22*Math.pow(h,1.6)),q[1],q[2]).applyMatrix4(back);
+        P.set(q[0]*(1-.3*Math.pow(z,4))*(1-.26*Math.pow(h,1.6)),q[1],q[2]).applyMatrix4(back);
         out.push(P.x,P.y,P.z);tex.push(q[3],q[4]);
       });
     }
@@ -7730,7 +7732,7 @@ function buildCarBase(v){
   var rust=mat(0x7a4a2c,.95,.05), primer=mat(0x8a8d90,.75,.15), tin=mat(0xb9c0c4,.42,.7);
   function pbox(w,h,d,x,y,z,m){
     // so a quina arredondada, sem virar forma oval
-    var r=Math.max(.02,Math.min(.13,Math.min(w,h,d)*.16));
+    var r=Math.max(.02,Math.min(.55,Math.min(w,h,d)*.4));
     var q=new THREE.Mesh(roundedBoxGeo(w,h,d,r,3),m||paint);
     q.position.set(x,y,z);q.castShadow=w*h*d>1.1;q.receiveShadow=true;grp.add(q);return q;}
   function dbox(w,h,d,x,y,z,m){ var q=pbox(w,h,d,x,y,z,m); q.castShadow=false; return q; }
@@ -8438,9 +8440,18 @@ function buildCarBase(v){
 /* ================= Partículas / efeitos ================= */
 var particles=[];
 (function initParticles(){
-  var geo=new THREE.SphereGeometry(1,8,6); // particula pequena: nao se ve a diferenca
+  var c=document.createElement("canvas");c.width=c.height=64;var g=c.getContext("2d");
+  // labareda irregular: varios brilhos sobrepostos, sem borda dura
+  [[32,40,22],[26,32,14],[39,29,13],[32,18,11],[30,48,14]].forEach(function(q){
+    var r=g.createRadialGradient(q[0],q[1],0,q[0],q[1],q[2]);
+    r.addColorStop(0,"rgba(255,255,255,.95)");r.addColorStop(.55,"rgba(255,255,255,.6)");r.addColorStop(1,"rgba(255,255,255,0)");
+    g.fillStyle=r;g.fillRect(0,0,64,64);
+  });
+  var tex=new THREE.CanvasTexture(c);
+  function escala(v){this.set(v*2.6,v*3.1,1);return this;}
   for(var i=0;i<640;i++){
-    var m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:1,depthWrite:false}));
+    var m=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,color:0xffffff,transparent:true,opacity:1,depthWrite:false}));
+    m.scale.setScalar=escala;
     m.visible=false; scene.add(m);
     particles.push({mesh:m,vel:new THREE.Vector3(),life:0,max:1,size:1,grow:0,grav:0,drag:1});
   }
@@ -12864,6 +12875,21 @@ function alturaVale(x,z){
   return h;
 }
 var vale=null,rampasVale=[];
+var PONTES=[0,1,2,3,4,5].map(function(n){return n/6*Math.PI*2+.52;});
+function naPonte(x,z){
+  return PONTES.some(function(an){
+    var cx=Math.cos(an),cz=Math.sin(an);
+    return Math.abs(x*cx+z*cz-82)<23.5&&Math.abs(z*cx-x*cz)<6.5;
+  });
+}
+// altura de um objeto: em cima da ponte se entrou pela ponta, embaixo se veio pela trincheira
+function alturaDe(o){
+  var q=o.position,h=alturaVale(q.x,q.z),u=o.userData;
+  if(!naPonte(q.x,q.z)){u.ponte=undefined;return h;}
+  if(u.ponte===undefined)u.ponte=h>-2.5||cars.some(function(c){
+    return c.mesh!==o&&c.mesh.userData.ponte&&c.mesh.position.distanceTo(q)<12;});
+  return u.ponte?Math.max(h,.1):h;
+}
 function montarVale(){
   vale=new THREE.Group();scene.add(vale);
   var seg=leve?130:220,g=new THREE.PlaneGeometry(520,520,seg,seg).rotateX(-Math.PI/2);
@@ -12877,14 +12903,13 @@ function montarVale(){
   g.setAttribute("color",new THREE.Float32BufferAttribute(cor,3));g.computeVertexNormals();
   var chao=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,emissive:0x3a2416}));
   chao.receiveShadow=true;vale.add(chao);
-  // vigas e pilares das galerias subterraneas
-  for(var n=0;n<10;n++){
-    var an=n/10*Math.PI*2+.31,viga=new THREE.Group();
-    viga.position.set(Math.cos(an)*82,0,Math.sin(an)*82);viga.rotation.y=-an;vale.add(viga);
-    box(34,1,4,0x6f6a63,0,.1,0,viga,.95);
-    [-15,15].forEach(function(px){box(1.4,6,1.4,0x57524c,px,-2.6,0,viga,.95);});
-    box(34,.25,.4,0xd8a21c,0,.75,2,viga,.6);
-  }
+  // pontes sobre a trincheira: passa por cima ou por baixo
+  PONTES.forEach(function(an){
+    var pt=new THREE.Group();
+    pt.position.set(Math.cos(an)*82,0,Math.sin(an)*82);pt.rotation.y=-an;vale.add(pt);
+    box(47,.9,13,0x6f6a63,0,-.35,0,pt,.95);
+    [-6.2,6.2].forEach(function(z){box(47,.5,.5,0xd8a21c,0,.35,z,pt,.6);});
+  });
   // pedras grandes que servem de cobertura
   var rocha=new THREE.DodecahedronGeometry(1,0),mr=new THREE.MeshLambertMaterial({color:0x8a5f44,flatShading:true});
   [[58,34],[-58,-34],[34,-58],[-34,58],[120,30],[-120,-30],[30,-120],[-30,120],[150,70],[-150,-70],[70,-150],[-70,150]].forEach(function(q){
@@ -12895,7 +12920,7 @@ function montarVale(){
   [[1,0],[-1,0],[0,1],[0,-1]].forEach(function(v){
     var h=Math.atan2(v[0],v[1]);
     ramp(v[0]*19,v[1]*19,h);   // salto do planalto
-    ramp(v[0]*112,v[1]*112,h); // salto sobre a cratera
+    if(v[0])ramp(v[0]*112,v[1]*112,h); // cratera: fora dos pontos de largada
   });
   buildingMap=antes;rampasVale=ramps.slice(qtd);
 }
@@ -12925,20 +12950,20 @@ renderer.render=function(cena,cam){
   for(var i=0;i<l.length;i++){
     var o=l[i],q=o.position;
     if(!o.visible||o===vale||o===camera||o.isLight||o.isInstancedMesh||(q.x===0&&q.z===0))continue;
-    var h=alturaVale(q.x,q.z),r=subidos[n]||(subidos[n]={});
+    var h=alturaDe(o),r=subidos[n]||(subidos[n]={});
     r.o=o;r.y=q.y;r.rx=o.rotation.x;r.matriz=o.matrixAutoUpdate;n++;
     q.y+=h;if(!r.matriz)o.updateMatrix();
   }
   // carros acompanham a inclinacao do terreno
   cars.forEach(function(c){
-    if(c.air)return;
+    if(c.air||c.mesh.userData.ponte)return;
     var q=c.mesh.position,fx=Math.sin(c.heading)*2,fz=Math.cos(c.heading)*2;
     c.mesh.rotation.x-=Math.atan((alturaVale(q.x+fx,q.z+fz)-alturaVale(q.x-fx,q.z-fz))/4);
   });
   camY=camera.position.y;camQ.copy(camera.quaternion);
   if(player&&state!=="select"){
     var pp=player.mesh.position,c2=camera.position;
-    camera.position.y+=Math.max(alturaVale(c2.x,c2.z),alturaVale(pp.x,pp.z));
+    camera.position.y+=Math.max(c2.y>-50&&!naPonte(c2.x,c2.z)?alturaVale(c2.x,c2.z):-9,alturaDe(player.mesh)-(player.mesh.userData.ponte?0:0));
     alvo.set(pp.x+Math.sin(player.heading)*7,pp.y+2,pp.z+Math.cos(player.heading)*7);
     camera.lookAt(alvo);
   }else camera.position.y+=alturaVale(0,17);
@@ -12953,7 +12978,7 @@ var ultimo=performance.now();
   var dt=Math.min(.05,((agora||ultimo)-ultimo)/1000);ultimo=agora||ultimo;
   if(currentMap!==2||state!=="play"||paused||mpMode==="guest")return;
   cars.forEach(function(c){
-    if(c.air||!c.alive)return;
+    if(c.air||!c.alive||c.mesh.userData.ponte)return;
     var q=c.mesh.position,fx=Math.sin(c.heading)*2,fz=Math.cos(c.heading)*2;
     c.speed-=(alturaVale(q.x+fx,q.z+fz)-alturaVale(q.x-fx,q.z-fz))/4*14*dt;
   });
