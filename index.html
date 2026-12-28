@@ -285,6 +285,7 @@
     <div class="mapLbl">Mapa</div>
     <button class="mapBtn sel" id="mapBtn0" type="button">Arena 76<span>deserto · cidadezinha gigante</span></button>
     <button class="mapBtn" id="mapBtn1" type="button">Fábrica Abandonada<span>mapa maior · ruas entre prédios</span></button>
+    <button class="mapBtn" id="mapBtn2" type="button">Vale das Rampas<span>altura · rampas · subsolo</span></button>
   </div>
   <button class="navArrow" id="prevBtn" aria-label="Carro anterior">◀</button>
   <button class="navArrow" id="nextBtn" aria-label="Próximo carro">▶</button>
@@ -319,7 +320,7 @@
     <div id="mpTitle">Multiplayer</div>
     <div id="mpVer">Sala por código · versão 4 · até 4 jogadores + bots</div>
     <div id="mpHome">
-      <p class="mpHelp">Um cria a sala e manda o <b>código</b> para o amigo. O amigo abre o mesmo jogo, toca em <b>Multiplayer</b> e entra com o código. Os carros que faltarem são completados por bots.</p>
+      <p class="mpHelp">Quem abre o link entra na mesma sala de espera. O dono da sala começa a partida e os bots completam as vagas.</p>
       <button id="mpCreateBtn" class="mpBig" type="button">Criar sala</button>
       <div class="mpJoinRow">
         <input id="mpCodeInput" maxlength="5" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código da sala">
@@ -5459,7 +5460,10 @@ var MAPS=[
    sub2:"Carros de destruição de ferro-velho, com armas no capô, teto e portas"},
   {name:"Fábrica Abandonada",radius:260,spawnR:150,
    sub:"Fábrica Abandonada · mapa maior, ruas entre prédios — destrua todos os rivais!",
-   sub2:"Galpões, chaminés, contêineres e tambores explosivos por todo lado"}
+   sub2:"Galpões, chaminés, contêineres e tambores explosivos por todo lado"},
+  {name:"Vale das Rampas",radius:200,spawnR:116,
+   sub:"Vale das Rampas · planalto, morros, crateras e trincheiras",
+   sub2:"Salte do planalto e lute nas galerias abaixo do chão"}
 ];
 var currentMap=0,buildingMap=0,factoryBuilt=false,factoryLoading=false;
 function onCurrentMap(o){return !o||(o.map||0)===currentMap;}
@@ -5490,7 +5494,7 @@ var renderer=new THREE.WebGLRenderer({antialias:!softwareGL,powerPreference:"hig
   alpha:false,stencil:false});
 var maxRatio=Math.min(window.devicePixelRatio||1,3,Math.sqrt(11000000/Math.max(1,viewW()*viewH())));
 if(softwareGL)maxRatio=Math.min(maxRatio,.6);
-if(leve)maxRatio=Math.min(maxRatio,1.25);
+if(leve)maxRatio=Math.min(maxRatio,1);
 var curRatio=Math.max(.5,maxRatio);
 // piso da emergencia: HD e prioridade, nunca borra abaixo de ~75% da resolucao nativa
 var minRatio=(softwareGL||leve)?.6:Math.max(1,maxRatio*.75);
@@ -12724,7 +12728,7 @@ marcas.frustumCulled=false;scene.add(marcas);
   if(d<.7)return;
   if(d<5&&!player.air&&Math.abs(player.speed)>12&&Math.abs(player.steerVis)>.3){
     [-1,1].forEach(function(l){
-      aux.position.set((p.x+ant.x)/2-dz/d*l*1.1,p.y+.07,(p.z+ant.z)/2+dx/d*l*1.1);
+      aux.position.set((p.x+ant.x)/2-dz/d*l*1.1,p.y+.07+(currentMap===2?alturaVale(p.x,p.z):0),(p.z+ant.z)/2+dx/d*l*1.1);
       aux.rotation.set(0,Math.atan2(dx,dz),0);aux.scale.set(1,1,d*1.15);aux.updateMatrix();
       marcas.setMatrixAt(iM,aux.matrix);iM=(iM+1)%MAXM;
     });
@@ -12779,15 +12783,52 @@ document.addEventListener("keydown",iniciarTrilha);
 $("mpZapBtn").addEventListener("click",function(){
   var codigo=$("mpCode").textContent.trim();
   var online=/^https?:$/.test(location.protocol);
-  var texto="Bora jogar Carros Malucos! "+(online?location.origin+location.pathname+"?sala="+codigo:"Abra o jogo, toque em Multiplayer e entre com o código "+codigo);
+  var texto="Bora jogar Carros Malucos! "+(online?location.origin+location.pathname:"Abra o jogo e toque em Multiplayer");
   window.open("https://wa.me/?text="+encodeURIComponent(texto),"_blank");
 });
-var salaLink=new URLSearchParams(location.search).get("sala");
-if(salaLink)setTimeout(function(){
-  mpOpenPanel();
-  $("mpCodeInput").value=salaLink.toUpperCase().slice(0,8);
-  mpJoinRoom();
-},900);
+/* ===== sala unica: quem abre o link cai no mesmo lobby ===== */
+var SALA="AL7PM",salaVez=0,salaRecusa=false;
+function entrarNoLobby(){
+  if(mpMode||mpJoining||mpConn)return;
+  var vez=++salaVez,desde=0,chamou=false;salaRecusa=false;
+  mpOpenPanel();mpConnectRoom(SALA,false);
+  var vigia=setInterval(function(){
+    if(vez!==salaVez||mpMode){clearInterval(vigia);return;}
+    if(salaRecusa){ // sala cheia ou partida rolando: tenta de novo
+      clearInterval(vigia);
+      setTimeout(function(){
+        if(vez!==salaVez||$("mpScreen").classList.contains("hidden"))return;
+        mpResetRoom();entrarNoLobby();
+      },8000);
+      return;
+    }
+    if(mpJoining){
+      chamou=true;desde=desde||Date.now();
+      if(Date.now()-desde<9000+Math.random()*3000)return;
+    }else if(!chamou)return;
+    // ninguem respondeu: este aparelho abre a sala
+    clearInterval(vigia);
+    if($("mpScreen").classList.contains("hidden"))return;
+    mpResetRoom();mpConnectRoom(SALA,true);
+  },500);
+}
+var msgOriginal=mpOnMsg;
+mpOnMsg=function(m,via){
+  if(m&&m.t==="reject"&&m.to===mpMyId)salaRecusa=true;
+  // dois donos ao mesmo tempo: um deles vira convidado
+  if(m&&m.t==="lobby"&&mpMode==="host"&&!mpInMatch&&!mpPeers.length&&m.from&&String(m.from)<String(mpMyId)){
+    mpResetRoom();mpShowHomeView();entrarNoLobby();return;
+  }
+  return msgOriginal(m,via);
+};
+$("mpCreateBtn").style.display="none";
+$("mpCodeInput").style.display="none";
+$("mpJoinBtn").style.display="none";
+var botaoLobby=$("mpCreateBtn").cloneNode(false);
+botaoLobby.id="mpLobbyBtn";botaoLobby.textContent="ENTRAR NO LOBBY";botaoLobby.style.display="";
+$("mpCreateBtn").parentNode.insertBefore(botaoLobby,$("mpCreateBtn"));
+botaoLobby.addEventListener("click",entrarNoLobby);
+setTimeout(entrarNoLobby,900);
 if(/tiiny\.site\.?$/.test(location.hostname)){
   var est=document.createElement("style");
   est.textContent="#stage{height:calc(100% - 60px)!important;bottom:60px!important}@media (orientation:portrait){#stage{height:100vw!important;width:calc(100vh - 60px)!important;width:calc(100dvh - 60px)!important;bottom:auto!important}}";
@@ -12806,10 +12847,117 @@ if(leve){
       var r=g.boundingSphere.radius*esc;
       bola.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld);
       var d=bola.distanceTo(c)-r;
-      o.layers.set((r<2&&d>75)||(r<6&&d>150)?1:0);
+      o.layers.set((r<2&&d>60)||(r<6&&d>125)?1:0);
     });
-  },400);
+  },600);
 }
+/* ===== mapa 3: Vale das Rampas =====
+   O jogo calcula tudo no plano; o relevo levanta (ou afunda) o que e desenhado. */
+function d0(x,z){return Math.hypot(x,z);}
+function suave(t){t=t<0?0:t>1?1:t;return t*t*(3-2*t);}
+function alturaVale(x,z){
+  var d=Math.hypot(x,z),ax=Math.abs(x),az=Math.abs(z);
+  var h=9*suave((48-d)/26);                       // planalto central
+  h-=9*suave((22-Math.abs(d-82))/18);             // trincheira em anel (subsolo)
+  h+=13*suave((48-Math.hypot(ax-112,az-112))/38); // quatro morros
+  h-=10*suave((34-Math.min(Math.hypot(ax-148,z),Math.hypot(x,az-148)))/24); // crateras
+  return h;
+}
+var vale=null,rampasVale=[];
+function montarVale(){
+  vale=new THREE.Group();scene.add(vale);
+  var seg=leve?130:220,g=new THREE.PlaneGeometry(520,520,seg,seg).rotateX(-Math.PI/2);
+  var a=g.attributes.position,cor=[],c=new THREE.Color();
+  for(var i=0;i<a.count;i++){
+    var x=a.getX(i),z=a.getZ(i),h=alturaVale(x,z);a.setY(i,h);
+    c.setHex(h<-6?0x4a3a34:h<-1?0x7a5540:h>7?0xd9a46a:h>1?0xc18a55:0xa8744a);
+    if(Math.min(Math.abs(x),Math.abs(z))<8||Math.abs(d0(x,z)-116)<7)c.setHex(h<-1?0x5d5550:0x77706a);
+    var k=1.02+Math.random()*.14;cor.push(c.r*k,c.g*k,c.b*k);
+  }
+  g.setAttribute("color",new THREE.Float32BufferAttribute(cor,3));g.computeVertexNormals();
+  var chao=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,emissive:0x3a2416}));
+  chao.receiveShadow=true;vale.add(chao);
+  // vigas e pilares das galerias subterraneas
+  for(var n=0;n<10;n++){
+    var an=n/10*Math.PI*2+.31,viga=new THREE.Group();
+    viga.position.set(Math.cos(an)*82,0,Math.sin(an)*82);viga.rotation.y=-an;vale.add(viga);
+    box(34,1,4,0x6f6a63,0,.1,0,viga,.95);
+    [-15,15].forEach(function(px){box(1.4,6,1.4,0x57524c,px,-2.6,0,viga,.95);});
+    box(34,.25,.4,0xd8a21c,0,.75,2,viga,.6);
+  }
+  // pedras grandes que servem de cobertura
+  var rocha=new THREE.DodecahedronGeometry(1,0),mr=new THREE.MeshLambertMaterial({color:0x8a5f44,flatShading:true});
+  [[58,34],[-58,-34],[34,-58],[-34,58],[120,30],[-120,-30],[30,-120],[-30,120],[150,70],[-150,-70],[70,-150],[-70,150]].forEach(function(q){
+    var m=new THREE.Mesh(rocha,mr);m.scale.set(4.2,3.4,4.2);m.position.set(q[0],alturaVale(q[0],q[1])+2,q[1]);
+    m.castShadow=true;vale.add(m);colliders.push({x:q[0],z:q[1],r:3.8,map:2});
+  });
+  var antes=buildingMap,qtd=ramps.length;buildingMap=2;
+  [[1,0],[-1,0],[0,1],[0,-1]].forEach(function(v){
+    var h=Math.atan2(v[0],v[1]);
+    ramp(v[0]*19,v[1]*19,h);   // salto do planalto
+    ramp(v[0]*112,v[1]*112,h); // salto sobre a cratera
+  });
+  buildingMap=antes;rampasVale=ramps.slice(qtd);
+}
+var mapaOriginal=applyMap;
+applyMap=function(i){
+  if(i===2&&!vale)montarVale();
+  mapaOriginal(i);
+  if(vale)vale.visible=i===2;
+  rampasVale.forEach(function(r){r.grp.visible=i===2;});
+  pedras.visible=i!==2;
+  $("mapBtn2").classList.toggle("sel",i===2);
+};
+$("mapBtn2").addEventListener("click",function(){if(state==="select")selectMap(2);});
+// botao do mapa novo tambem no lobby
+var lobbyFab=Array.prototype.filter.call(document.querySelectorAll("#mpScreen button"),function(b){return /^\s*Fábrica\s*$/.test(b.textContent);})[0];
+if(lobbyFab){
+  var lb=lobbyFab.cloneNode(false);lb.id="mpMapVale";lb.textContent="Vale";lb.classList.remove("sel");
+  lobbyFab.parentNode.insertBefore(lb,lobbyFab.nextSibling);
+  lb.addEventListener("click",function(){if(mpMode!=="host")return;selectMap(2);});
+}
+var desenhar=renderer.render.bind(renderer),subidos=[],camY=0,camQ=new THREE.Quaternion(),alvo=new THREE.Vector3();
+renderer.render=function(cena,cam){
+  if(vale)vale.position.y=state==="select"?-9.05:0;
+  if(currentMap===2)rampasVale.forEach(function(r){r.grp.visible=state!=="select";});
+  if(currentMap!==2||state==="select"||cena!==scene||cam!==camera)return desenhar(cena,cam);
+  var n=0,l=scene.children;
+  for(var i=0;i<l.length;i++){
+    var o=l[i],q=o.position;
+    if(!o.visible||o===vale||o===camera||o.isLight||o.isInstancedMesh||(q.x===0&&q.z===0))continue;
+    var h=alturaVale(q.x,q.z),r=subidos[n]||(subidos[n]={});
+    r.o=o;r.y=q.y;r.rx=o.rotation.x;r.matriz=o.matrixAutoUpdate;n++;
+    q.y+=h;if(!r.matriz)o.updateMatrix();
+  }
+  // carros acompanham a inclinacao do terreno
+  cars.forEach(function(c){
+    if(c.air)return;
+    var q=c.mesh.position,fx=Math.sin(c.heading)*2,fz=Math.cos(c.heading)*2;
+    c.mesh.rotation.x-=Math.atan((alturaVale(q.x+fx,q.z+fz)-alturaVale(q.x-fx,q.z-fz))/4);
+  });
+  camY=camera.position.y;camQ.copy(camera.quaternion);
+  if(player&&state!=="select"){
+    var pp=player.mesh.position,c2=camera.position;
+    camera.position.y+=Math.max(alturaVale(c2.x,c2.z),alturaVale(pp.x,pp.z));
+    alvo.set(pp.x+Math.sin(player.heading)*7,pp.y+2,pp.z+Math.cos(player.heading)*7);
+    camera.lookAt(alvo);
+  }else camera.position.y+=alturaVale(0,17);
+  desenhar(cena,cam);
+  camera.position.y=camY;camera.quaternion.copy(camQ);
+  for(var k=0;k<n;k++){var u=subidos[k];u.o.position.y=u.y;u.o.rotation.x=u.rx;}
+};
+// subida pesa, descida embala
+var ultimo=performance.now();
+(function ladeira(agora){
+  requestAnimationFrame(ladeira);
+  var dt=Math.min(.05,((agora||ultimo)-ultimo)/1000);ultimo=agora||ultimo;
+  if(currentMap!==2||state!=="play"||paused||mpMode==="guest")return;
+  cars.forEach(function(c){
+    if(c.air||!c.alive)return;
+    var q=c.mesh.position,fx=Math.sin(c.heading)*2,fz=Math.cos(c.heading)*2;
+    c.speed-=(alturaVale(q.x+fx,q.z+fz)-alturaVale(q.x-fx,q.z-fz))/4*14*dt;
+  });
+})();
 var loadingEl=document.getElementById("loading");
 if(loadingEl)loadingEl.remove();
 requestAnimationFrame(animate); // primeiro quadro so depois que a pagina abre
